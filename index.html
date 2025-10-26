@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Sliding Puzzle (3x3) — Puzzle Game</title>
+  <style>
+    :root{
+      --bg:#0f1724; --card:#0b1220; --accent:#06b6d4; --muted:#94a3b8; --white:#eef2ff;
+    }
+    html,body{height:100%;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,"Helvetica Neue",Arial}
+    body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#071028 0%, #071933 100%);color:var(--white);padding:32px}
+    .app{width:min(680px,95vw);background:rgba(255,255,255,0.02);border-radius:14px;padding:20px;box-shadow:0 8px 30px rgba(2,6,23,0.6)}
+    header{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
+    h1{font-size:18px;margin:0}
+    .controls{display:flex;gap:8px;align-items:center}
+    button{background:transparent;border:1px solid rgba(255,255,255,0.08);color:var(--white);padding:8px 12px;border-radius:8px;cursor:pointer}
+    button.primary{background:var(--accent);color:#042027;border:none}
+    .meta{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:13px}
+    .board{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px;background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);border-radius:12px}
+    .tile{aspect-ratio:1/1;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:30px;border-radius:10px;background:linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.01));cursor:pointer;user-select:none;border:1px solid rgba(255,255,255,0.04)}
+    .tile.empty{background:transparent;cursor:default;border:1px dashed rgba(255,255,255,0.02)}
+    .footer{display:flex;justify-content:space-between;align-items:center;margin-top:12px;color:var(--muted);font-size:13px}
+    .message{padding:8px 12px;background:rgba(3,7,18,0.4);border-radius:10px}
+    @media (max-width:420px){.tile{font-size:22px}}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Sliding Puzzle — 3 × 3</h1>
+      <div class="controls">
+        <div class="meta">
+          <div id="moves">Moves: 0</div>
+          <div id="timer">Time: 00:00</div>
+        </div>
+        <button id="shuffleBtn">Shuffle</button>
+        <button id="solveBtn">Solve (reset)</button>
+        <button class="primary" id="fullscreenBtn">Play Fullscreen</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="board" class="board"></div>
+      <div class="footer">
+        <div class="message" id="status">Click tiles adjacent to the empty space to move. Try to order 1→8.</div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button id="undoBtn">Undo</button>
+          <button id="redoBtn">Redo</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function(){
+      const SIZE = 3;
+      const boardEl = document.getElementById('board');
+      const movesEl = document.getElementById('moves');
+      const timerEl = document.getElementById('timer');
+      const statusEl = document.getElementById('status');
+      const shuffleBtn = document.getElementById('shuffleBtn');
+      const solveBtn = document.getElementById('solveBtn');
+      const undoBtn = document.getElementById('undoBtn');
+      const redoBtn = document.getElementById('redoBtn');
+      const fullscreenBtn = document.getElementById('fullscreenBtn');
+
+      let tiles = [];
+      let moves = 0;
+      let timer = null; let seconds = 0;
+      let history = []; let future = [];
+
+      function init(){
+        boardEl.innerHTML = '';
+        boardEl.style.gridTemplateColumns = `repeat(${SIZE},1fr)`;
+        tiles = Array.from({length: SIZE*SIZE}, (_,i)=> i+1);
+        tiles[tiles.length-1] = 0;
+        render();
+        resetStats();
+      }
+
+      function resetStats(){
+        moves = 0; seconds = 0; updateMoves(); updateTimer(); clearInterval(timer); timer = null; history = []; future = [];
+      }
+
+      function render(){
+        boardEl.innerHTML = '';
+        tiles.forEach((val, idx)=>{
+          const el = document.createElement('div');
+          el.className = 'tile' + (val===0? ' empty':'');
+          el.dataset.index = idx;
+          if(val!==0) el.textContent = val;
+          el.addEventListener('click', ()=> onTileClick(idx));
+          boardEl.appendChild(el);
+        });
+      }
+
+      function onTileClick(idx){
+        const emptyIdx = tiles.indexOf(0);
+        if(canSwap(idx, emptyIdx)){
+          pushHistory();
+          swap(idx, emptyIdx);
+          moves++;
+          updateMoves();
+          startTimerIfNeeded();
+          render();
+          future = [];
+          if(checkWin()) onWin();
+        }
+      }
+
+      function canSwap(a,b){
+        const ax = a % SIZE, ay = Math.floor(a / SIZE);
+        const bx = b % SIZE, by = Math.floor(b / SIZE);
+        const manhattan = Math.abs(ax-bx) + Math.abs(ay-by);
+        return manhattan === 1;
+      }
+
+      function swap(a,b){[tiles[a], tiles[b]] = [tiles[b], tiles[a]]}
+
+      function shuffle(times=100){
+        pushHistory();
+        for(let i=0;i<times;i++){
+          const empty = tiles.indexOf(0);
+          const neighbors = getNeighbors(empty);
+          const choice = neighbors[Math.floor(Math.random()*neighbors.length)];
+          swap(empty, choice);
+        }
+        moves = 0; updateMoves(); seconds = 0; updateTimer(); clearInterval(timer); timer=null; future=[]; render();
+      }
+
+      function getNeighbors(idx){
+        const x = idx % SIZE, y = Math.floor(idx/SIZE); const arr = [];
+        if(x>0) arr.push(idx-1); if(x<SIZE-1) arr.push(idx+1);
+        if(y>0) arr.push(idx-SIZE); if(y<SIZE-1) arr.push(idx+SIZE);
+        return arr;
+      }
+
+      function checkWin(){
+        for(let i=0;i<tiles.length-1;i++) if(tiles[i] !== i+1) return false;
+        return tiles[tiles.length-1] === 0;
+      }
+
+      function onWin(){
+        clearInterval(timer); timer = null;
+        statusEl.textContent = `You solved it in ${moves} moves and ${formatTime(seconds)}!`;
+      }
+
+      function updateMoves(){ movesEl.textContent = `Moves: ${moves}` }
+      function updateTimer(){ timerEl.textContent = `Time: ${formatTime(seconds)}` }
+      function formatTime(s){ const mm = String(Math.floor(s/60)).padStart(2,'0'); const ss = String(s%60).padStart(2,'0'); return `${mm}:${ss}` }
+      function startTimerIfNeeded(){ if(timer) return; timer = setInterval(()=>{ seconds++; updateTimer() }, 1000) }
+
+      function pushHistory(){ history.push(tiles.slice()); if(history.length>100) history.shift(); }
+      function undo(){ if(history.length===0) return; future.push(tiles.slice()); tiles = history.pop(); render(); }
+      function redo(){ if(future.length===0) return; history.push(tiles.slice()); tiles = future.pop(); render(); }
+
+      shuffleBtn.addEventListener('click', ()=>{ shuffle(200); statusEl.textContent = 'Shuffled — good luck!' })
+      solveBtn.addEventListener('click', ()=>{ init(); statusEl.textContent = 'Reset to solved state' })
+      undoBtn.addEventListener('click', ()=>{ undo(); statusEl.textContent = 'Undo' })
+      redoBtn.addEventListener('click', ()=>{ redo(); statusEl.textContent = 'Redo' })
+      fullscreenBtn.addEventListener('click', ()=>{ if(!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); })
+
+      init();
+    })();
+  </script>
+</body>
+</html>
